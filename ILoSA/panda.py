@@ -16,6 +16,7 @@ from franka_gripper.msg import GraspActionGoal, HomingActionGoal, StopActionGoal
 from std_msgs.msg import Float32MultiArray
 from visualization_msgs.msg import Marker
 from sys import exit
+import dynamic_reconfigure.client
 
 from pynput.keyboard import Listener, Key
 
@@ -102,7 +103,6 @@ class Panda():
         rospy.Subscriber("/joint_states", JointState, self.gripper_callback)
 
         self.goal_pub  = rospy.Publisher('/equilibrium_pose', PoseStamped, queue_size=0)
-        self.stiff_pub = rospy.Publisher('/stiffness', Float32MultiArray, queue_size=0)
         self.configuration_pub = rospy.Publisher("/equilibrium_configuration",Float32MultiArray, queue_size=0)
         self.grasp_pub = rospy.Publisher("/franka_gripper/grasp/goal", GraspActionGoal,
                                            queue_size=0)
@@ -115,10 +115,17 @@ class Panda():
         self.stiff_ori_pub = rospy.Publisher('/stiffness_rotation', PoseStamped, queue_size=0)
         self.ellipse_pub = rospy.Publisher('/stiffness_ellipsoid', Marker, queue_size=0)
 
+        self.set_K = dynamic_reconfigure.client.Client('/dynamic_reconfigure_compliance_param_node', config_callback=None)
+
     def set_stiffness(self,pos_stiff,rot_stiff,null_stiff):
-        stiff_des = Float32MultiArray()
-        stiff_des.data = np.array([pos_stiff[0], pos_stiff[1], pos_stiff[2], rot_stiff[0], rot_stiff[1], rot_stiff[2], null_stiff[0]]).astype(np.float32)
-        self.stiff_pub.publish(stiff_des)    
+        self.set_K.update_configuration({"translational_stiffness_X": pos_stiff[0]})
+        self.set_K.update_configuration({"translational_stiffness_Y": pos_stiff[1]})
+        self.set_K.update_configuration({"translational_stiffness_Z": pos_stiff[2]})
+        self.set_K.update_configuration({"rotational_stiffness_X": rot_stiff[0]}) 
+        self.set_K.update_configuration({"rotational_stiffness_Y": rot_stiff[1]}) 
+        self.set_K.update_configuration({"rotational_stiffness_Z": rot_stiff[2]})
+        self.set_K.update_configuration({"nullspace_stiffness": null_stiff[0] }) 
+
 
     def set_attractor(self,pos,quat):
         goal = PoseStamped()
@@ -198,16 +205,10 @@ class Panda():
         # interpolate from start to goal with attractor distance of approx 1 mm
         squared_dist = np.sum(np.subtract(start, goal_)**2, axis=0)
         dist = np.sqrt(squared_dist)
-        # e("dist", dist)
         interp_dist = 0.001  # [m]
-        step_num_lin = math.floor(dist / interp_dist)
-
-        
-        # print("num of steps linear", step_num_lin)
-        
+        step_num_lin = math.floor(dist / interp_dist)    
         
         q_start=np.quaternion(start_ori[0], start_ori[1], start_ori[2], start_ori[3])
-        # print("q_start", q_start)
         q_goal=np.quaternion(goal_pose.pose.orientation.w, goal_pose.pose.orientation.x, goal_pose.pose.orientation.y, goal_pose.pose.orientation.z)
         inner_prod=q_start.x*q_goal.x+q_start.y*q_goal.y+q_start.z*q_goal.z+q_start.w*q_goal.w
         if inner_prod < 0:
@@ -220,13 +221,9 @@ class Panda():
         # print(theta)
         interp_dist_polar = 0.001 
         step_num_polar = math.floor(theta / interp_dist_polar)
-
-        
-        # print("num of steps polar", step_num_polar)
         
         step_num=np.max([step_num_polar,step_num_lin])
-        
-        # print("num of steps max", step_num)
+
         x = np.linspace(start[0], goal_pose.pose.position.x, step_num)
         y = np.linspace(start[1], goal_pose.pose.position.y, step_num)
         z = np.linspace(start[2], goal_pose.pose.position.z, step_num)
